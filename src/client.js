@@ -460,6 +460,12 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------------------------- card
+    /** 设置菜单图标：闹钟（任务通知）。官方图标库组件按需 require。 */
+    function NotifySettingsIcon(props) {
+      var primitives = require('@deepseek-ai/dsh-client-ui-primitives');
+      return React.createElement(primitives.IconAlarmClockOutlineMedium, { size: (props && props.size) || 16 });
+    }
+
     /**
      * 设置页：注册进官方 settings.section slot（设置 → 任务通知）。
      * 纯 createElement 构建，无 JSX 无需构建步骤；读写 bundle 级 settings 并持久化
@@ -1110,6 +1116,18 @@ window.__ModuleLoader__.load({
           }
         } else {
           console.warn('[dsh-notify-xc] slots 服务不可用；设置页不注册');
+        }
+
+        // 4b) 设置菜单图标（settings.section.icon）：覆盖默认齿轮，改用闹钟图标。
+        if (ctx.slots && typeof ctx.slots.register === 'function') {
+          try {
+            var disposeIcon = ctx.slots.inject('settings.section.icon', function () {
+              return ctx.slots.register({ name: 'settings.section.icon', id: 'notify-xc' }, NotifySettingsIcon);
+            });
+            ctx.effect(function () { return disposeIcon; }, 'dsh-notify-xc: settings icon');
+          } catch (error) {
+            console.warn('[dsh-notify-xc] settings icon registration failed:', error);
+          }
         }
 
         // 5) 建立基线 + 立即处理一次当前待处理交互（比如页面加载时已有未答问题）。

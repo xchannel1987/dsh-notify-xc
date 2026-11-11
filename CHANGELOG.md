@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v0.2.9 (2026-11-11)
+
+- feat: 设置页左侧菜单图标从默认齿轮改为**闹钟**图标（注册 `settings.section.icon`，id 与 `settings.section` 的 `notify-xc` 对齐；随分区卸载自动清理）。
+
 ## v0.2.8 (2026-10-22)
 
 - fix（**DSH 0.2.0+ 兼容性回归，需要输入通知完全失效**）：待处理交互数据源从 `uiSession.pendingInteractions` 迁移到 `uiSession.sessionStatus`。DSH 0.2.0 删除了前者（0.1.5-rc.2 有、0.2.0-rc.2 起为 0 处），改为 `Map<sessionId, {running, pendingInteraction, completionUnread}>`；旧代码取不到 store 后仅打一条 warning 就关闭整条链路，导致 `askUserQuestion` / 审批 / 计划审阅不再弹通知且无任何报错。新实现按两条 API 自适应（优先 sessionStatus，旧 store 保留为 0.1.x 回退），kind 映射（question / approval / plan-review）与正文拼装逻辑不变。
