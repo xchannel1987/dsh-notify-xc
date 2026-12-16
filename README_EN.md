@@ -112,7 +112,7 @@ The browser asks for notification permission on your first click; you can also g
 
 ## 🔧 Compatibility
 
-- Compatibility rewrite of [dsh-agent-notify](https://github.com/chidaic/dsh-agent-notify) for current DSH, verified against 0.1.2-alpha.4 through 0.2.1-rc.2
+- Compatibility rewrite of [dsh-agent-notify](https://github.com/chidaic/dsh-agent-notify) for current DSH; this version requires DSH `^0.3.0-rc.2` and is verified against DSH 0.3.0-rc.2 (legacy client API fallbacks are kept)
 - Adapts to both client session APIs: pending interactions prefer `uiSession.sessionStatus` (DSH >= 0.2.0) and fall back to `uiSession.pendingInteractions` (0.1.x); notification clicks prefer `uiWorkspace.openSession()` (>= 0.2.0) and fall back to `sessions.open()`
 - Pure browser-side plugin (empty host half), hand-written bundle with no build step
 - Settings page registered into the official `settings.section` slot (same UI root as official settings pages)
