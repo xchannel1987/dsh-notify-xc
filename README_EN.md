@@ -51,7 +51,7 @@ Each of the three types (task-done / needs-input / error) has its own independen
 
 ### 🛡️ False-Positive Guards
 - **Baseline** : The first snapshot after load / reconnect is a baseline only; no historical finishes are replayed
-- **Deduplication** : The same pending request is never re-sent
+- **Deduplication** : The same pending request is never re-sent; one logical event (the same completed turn / same input request) shows only one system notification even when several DSH tabs or windows are open at once (cross-tab coordination via localStorage + Web Locks)
 - **Subagent Filtering** : Subagent sessions are skipped unless enabled
 - **Yielding ≠ finishing** : While the session still has running subagents (any depth) or
   unsettled delegation jobs (subagent / workflow / Ralph / goal), no task-done / error toast is

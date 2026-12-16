@@ -27,6 +27,11 @@
  *      始终发送，三类共享）/ 权限状态 / 测试按钮（标题栏右对齐）。设置持久化在
  *      localStorage（dsh.notifyXc.settings.v2，自动迁移旧 v1）。
  *   7. 首次用户手势自动请求通知权限；调试钩子 window.__dshNotifyXc。
+ *   7b. 跨标签页去重：同一完成 / 待处理交互事件用 localStorage 账本 + Web Locks
+ *       只让一个标签页（或重复装载的插件实例）弹出系统通知；同一事件只弹一条。
+ *   7c. DSH 0.3 兼容：sessionStatus 是 uiSession 下的嵌套服务，Cordis 0.3 对从
+ *       uiSession 实例上直接读 .sessionStatus 有 inject 门禁（抛错被吞掉会导致待处理
+ *       交互 / 后台任务判定 / 完成轮次读取全部失效），改经 ctx.get 直接解析，旧版属性回退保留。
  *   8. 移动端能力检测：iOS 的系统通知仅支持 Service Worker Web Push（本插件基于本地
  *      new Notification()，未接入该机制，iOS 上弹不出通知）；Android WebView / App
  *      内置浏览器不支持 —— 一律判定为「不支持」并置灰设置页（iOS 16.4+ 里 Notification
@@ -387,36 +392,137 @@ window.__ModuleLoader__.load({
       return false;
     }
 
-    function sendSystemNotification(type, title, detail, sessionId) {
+    // ------------------------------------------------------- cross-tab dedupe
+    // 同一个 DSH 页面被多个浏览器标签页 / 窗口（或同一页面里重复装载的插件实例）
+    // 同时订阅时，每个实例都会看到同一次 running true->false（或同一个 pending
+    // interaction），各自 new Notification() 就会弹出 2-3 条重复气泡。
+    // 用 localStorage 账本 + Web Locks 把「同一逻辑事件」的发送权原子地交给其中一个上下文。
+    // 账本只记录事件 ID 与发送时间，过期自动清理；不带通知正文。
+    var NOTIFY_LEDGER_KEY = 'dsh.notifyXc.sent.v1';
+    var NOTIFY_LEDGER_TTL_MS = 10 * 60 * 1000;
+    var NOTIFY_FALLBACK_WINDOW_MS = 5000;
+    var NOTIFY_LOCK_NAME = 'dsh-notify-xc:notification-claim';
+
+    function readNotifyLedger() {
+      try {
+        var raw = localStorage.getItem(NOTIFY_LEDGER_KEY);
+        if (!raw) return {};
+        var parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (error) {
+        return {};
+      }
+    }
+
+    /**
+     * 在跨标签页锁内检查并登记事件：返回 true 表示由本上下文发送，
+     * false 表示别的标签页 / 插件实例已经发过。
+     */
+    function claimNotification(eventKey, fallbackKey) {
+      try {
+        var now = Date.now();
+        var ledger = readNotifyLedger();
+        for (var stored in ledger) {
+          if (!Object.prototype.hasOwnProperty.call(ledger, stored)) continue;
+          if (typeof ledger[stored] !== 'number' || now - ledger[stored] > NOTIFY_LEDGER_TTL_MS) {
+            delete ledger[stored];
+          }
+        }
+        if (eventKey) {
+          if (typeof ledger[eventKey] === 'number') return false;
+          ledger[eventKey] = now;
+        } else if (fallbackKey) {
+          if (typeof ledger[fallbackKey] === 'number' && now - ledger[fallbackKey] < NOTIFY_FALLBACK_WINDOW_MS) {
+            return false;
+          }
+          ledger[fallbackKey] = now;
+        }
+        localStorage.setItem(NOTIFY_LEDGER_KEY, JSON.stringify(ledger));
+        return true;
+      } catch (error) {
+        // localStorage 不可用 / 被禁用：退回单上下文行为，绝不因去重基础设施吞掉通知。
+        return true;
+      }
+    }
+
+    function withNotificationClaim(eventKey, fallbackKey, send) {
+      var run = function () {
+        try {
+          if (!claimNotification(eventKey, fallbackKey)) return;
+          send();
+        } catch (error) {
+          console.warn('[dsh-notify-xc] notification claim failed:', error);
+        }
+      };
+      try {
+        var locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+        if (locks && typeof locks.request === 'function') {
+          locks.request(NOTIFY_LOCK_NAME, { mode: 'exclusive' }, function () { run(); }).catch(function (error) {
+            console.warn('[dsh-notify-xc] notification claim lock failed:', error);
+            run();
+          });
+          return;
+        }
+      } catch (error) { /* 忽略：走同步兜底 */ }
+      run();
+    }
+
+    /**
+     * 待处理交互的跨标签页事件 ID。
+     * 注意 interaction.key 在 approval / 无名 question 里是本标签页自增的本地序号，
+     * 跨标签页不相同，不能当事件 ID；优先用 Host 给的 tool callId，没有则返回 ''
+     * 让发送层退回短时间窗去重。
+     */
+    function pendingEventKey(sessionId, interaction) {
+      if (!interaction) return '';
+      if (typeof interaction.callId === 'string' && interaction.callId !== '') {
+        return 'input:' + String(interaction.kind) + ':' + sessionId + ':' + interaction.callId;
+      }
+      return '';
+    }
+
+    function sendSystemNotification(type, title, detail, sessionId, eventKey) {
       if (!shouldSendSystemNotification(type)) return;
       if (systemPermission() !== 'granted') return;
-      try {
-        var body = detail && detail !== '' ? detail : title;
-        var notification = new window.Notification(title, {
-          body: truncate(body, 200),
-          icon: notifyIcon(),
-          // 需要输入通知常驻：requireInteraction 让气泡停在通知中心直到用户处理。
-          requireInteraction: type === 'input' && settings.persist === true,
-        });
-        // 登记进清除集合：onclose 在通知被关闭/点掉后触发，自动摘除；系统过期回收依赖平台
-        // onclose，个别浏览器（如 Windows 通知中心手动关闭）可能不触发，count 会稍滞后。
-        liveNotifications.add(notification);
-        notification.onclose = function () {
-          liveNotifications.delete(notification);
-        };
-        notification.onerror = function () {
-          liveNotifications.delete(notification);
-        };
-        notification.onclick = function () {
-          try {
+      var show = function () {
+        // 等锁期间页面可能被隐藏/切走，发送前按最新状态再判一次。
+        if (!shouldSendSystemNotification(type)) return;
+        if (systemPermission() !== 'granted') return;
+        try {
+          var body = detail && detail !== '' ? detail : title;
+          var notification = new window.Notification(title, {
+            body: truncate(body, 200),
+            icon: notifyIcon(),
+            // 需要输入通知常驻：requireInteraction 让气泡停在通知中心直到用户处理。
+            requireInteraction: type === 'input' && settings.persist === true,
+          });
+          // 登记进清除集合：onclose 在通知被关闭/点掉后触发，自动摘除；系统过期回收依赖平台
+          // onclose，个别浏览器（如 Windows 通知中心手动关闭）可能不触发，count 会稍滞后。
+          liveNotifications.add(notification);
+          notification.onclose = function () {
             liveNotifications.delete(notification);
-            window.focus();
-            openSessionInUi(sessionId);
-          } catch (error) { /* ignore */ }
-          try { notification.close(); } catch (error) { /* ignore */ }
-        };
-      } catch (error) {
-        console.warn('[dsh-notify-xc] system notification failed:', error);
+          };
+          notification.onerror = function () {
+            liveNotifications.delete(notification);
+          };
+          notification.onclick = function () {
+            try {
+              liveNotifications.delete(notification);
+              window.focus();
+              openSessionInUi(sessionId);
+            } catch (error) { /* ignore */ }
+            try { notification.close(); } catch (error) { /* ignore */ }
+          };
+        } catch (error) {
+          console.warn('[dsh-notify-xc] system notification failed:', error);
+        }
+      };
+      // 任务完成 / 运行出错 / 需要输入三类业务通知跨标签页去重；
+      // 系统提示（授权成功）与测试通知不受影响。
+      if (type === 'done' || type === 'error' || type === 'input') {
+        withNotificationClaim(eventKey || '', 'recent:' + type + ':' + String(sessionId), show);
+      } else {
+        show();
       }
     }
 
@@ -639,6 +745,25 @@ window.__ModuleLoader__.load({
       return '';
     }
 
+    /**
+     * 读 Host 已确认的完成轮次（DSH ≥ 0.3 的 sessionStatus 阅读记录）。
+     * 用作完成通知的事件 ID：同一轮结束无论被几个标签页 / 重复装载的插件实例看到，
+     * 都只会弹一条；旧版宿主没有该结构时返回 null，回退到短时间窗去重。
+     * @returns {number|null}
+     */
+    function readCompletedTurn(sessionId) {
+      try {
+        var uiSession = getUiSession();
+        var status = getSessionStatusStore(uiSession);
+        var reading = status && status.reading;
+        var state = reading && reading.state;
+        var snap = state && typeof state.getSnapshot === 'function' ? state.getSnapshot() : null;
+        var item = snap && snap.items ? snap.items[sessionId] : null;
+        if (item && typeof item.completedTurn === 'number') return item.completedTurn;
+      } catch (error) { /* ignore */ }
+      return null;
+    }
+
     /** 读一次会话列表快照（未 ready / 不可用返回 null）。 */
     function readListSnapshot() {
       try {
@@ -730,10 +855,16 @@ window.__ModuleLoader__.load({
       var title = notifyTitle(summary.displayTitle || sessionId, summary);
       var turnEnd = getLastTurnEnd(sessionId);
       var kind = turnEnd ? turnEnd.kind : 'completed';
+      // Host 已确认的完成轮次 = 稳定事件 ID（跨标签页一致）；旧版宿主拿不到时为空，
+      // sendSystemNotification 会退回短时间窗去重。
+      var completedTurn = readCompletedTurn(sessionId);
+      var eventKey = typeof completedTurn === 'number'
+        ? 'completion:' + sessionId + ':' + String(completedTurn)
+        : '';
       
       if (kind === 'error') {
         var errorMsg = turnEnd.error || '运行失败';
-        sendSystemNotification('error', '运行出错', title + ' · ' + truncate(errorMsg, 90), sessionId);
+        sendSystemNotification('error', '运行出错', title + ' · ' + truncate(errorMsg, 90), sessionId, eventKey);
         return;
       }
       
@@ -743,7 +874,7 @@ window.__ModuleLoader__.load({
       // 未来可通过 projection 系统或事件窗口访问 turn/end 事件时再细化。
       var summaryText = lastAssistantText(sessionId);
       var detail = summaryText !== '' ? title + ' · ' + summaryText : title;
-      sendSystemNotification('done', '任务完成', detail, sessionId);
+      sendSystemNotification('done', '任务完成', detail, sessionId, eventKey);
     }
 
     /** 宽限期到点后再判一次：仍停着、且没有后台工作在跑，才真的发通知。 */
@@ -858,6 +989,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 取 sessionStatus store（DSH ≥ 0.3 是 ctx.uiSession 下的嵌套服务
+     * 'uiSession.sessionStatus'，必须走 ctx.get 直接解析；在 Cordis 0.3 里
+     * 从 uiSession 实例上读 .sessionStatus 会被 inject 门禁拒绝并抛错，
+     * 而旧版宿主没有该服务、它是 uiSession 上的普通字段，保留属性回退）。
+     */
+    function getSessionStatusStore(uiSession) {
+      if (!ctxRef) return null;
+      try {
+        if (typeof ctxRef.get === 'function') {
+          var direct = ctxRef.get('uiSession.sessionStatus');
+          if (direct) return direct;
+        }
+      } catch (error) { /* ignore */ }
+      try {
+        var property = uiSession && uiSession.sessionStatus;
+        if (property) return property;
+      } catch (error) { /* ignore */ }
+      return null;
+    }
+
+    /**
      * 可选服务查找：未在 inject 里声明的服务只能走 ctx.get（可选查找），
      * 且可能根本不存在（旧版 DSH）——一律返回 undefined 而不是抛错。
      */
@@ -877,7 +1029,7 @@ window.__ModuleLoader__.load({
     function readStatusMap() {
       try {
         var uiSession = getUiSession();
-        var status = uiSession && uiSession.sessionStatus;
+        var status = getSessionStatusStore(uiSession);
         if (status && typeof status.getSnapshot === 'function') {
           var snap = status.getSnapshot();
           if (snap && typeof snap.forEach === 'function') return snap;
@@ -917,8 +1069,9 @@ window.__ModuleLoader__.load({
     function pendingStoreOf(uiSession) {
       if (!uiSession) return null;
       try {
-        if (uiSession.sessionStatus && typeof uiSession.sessionStatus.subscribe === 'function') {
-          return uiSession.sessionStatus;
+        var status = getSessionStatusStore(uiSession);
+        if (status && typeof status.subscribe === 'function') {
+          return status;
         }
       } catch (error) { /* ignore */ }
       try {
@@ -968,7 +1121,8 @@ window.__ModuleLoader__.load({
             detail = interaction.reason || interaction.toolName || '';
           }
           var title = summary ? notifyTitle(summary.displayTitle || id, summary) : String(id);
-          sendSystemNotification('input', info.title, detail !== '' ? title + ' · ' + detail : title, id);
+          var eventKey = pendingEventKey(id, interaction);
+          sendSystemNotification('input', info.title, detail !== '' ? title + ' · ' + detail : title, id, eventKey);
           prevPending.set(id, interaction);
         });
 
@@ -1150,6 +1304,7 @@ window.__ModuleLoader__.load({
                 backgroundWork: snap ? hasLiveBackgroundWork(snap, sessionId) : null,
                 heldForWork: heldForWork.has(sessionId),
                 pendingTimer: doneTimers.has(sessionId),
+                completedTurn: readCompletedTurn(sessionId),
               };
             },
             liveCount: function () { return liveNotifications.size; },

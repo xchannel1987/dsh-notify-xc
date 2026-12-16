@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## v0.2.11 (2026-12-15)
+
+- fix（**一个会话结束弹出 2-3 次重复通知**）：同时打开多个 DSH 浏览器标签页 / 窗口时，每个标签页里的 notify 插件都会各自检测到同一次 running true→false 并调用 `new Notification()`，同一轮完成就会弹出 N 条一模一样的系统通知（N = 打开的 DSH 标签页数；DSH 重启后旧标签页重连会累积标签页）。发送层新增跨标签页去重：完成事件用 Host 已确认的完成轮次（`uiSession.sessionStatus.reading` 的 `completedTurn`，DSH ≥ 0.3）作事件 ID，待处理交互用 Host 的 `callId` 作事件 ID，经 localStorage 账本 + Web Locks（`navigator.locks`）协调，同一事件只让一个上下文发通知；旧版宿主 / 无 callId 退回 5 秒短时间窗（按类型 + sessionId）去重，localStorage / Web Locks 不可用时退回原行为不丢通知。
+- fix（**DSH 0.3 兼容回归：需要输入 / 后台工作 / 完成轮次读取失效**）：Cordis 0.3 把 `uiSession.sessionStatus` 改成嵌套服务，从 `ctx.get('uiSession')` 返回的实例上直接读 `.sessionStatus` 会抛 "cannot get property ... without inject"（被 try/catch 静默吞掉），导致待处理交互订阅、等子代理判定与完成轮次读取全部拿不到数据。新增 `getSessionStatusStore()` 经 `ctx.get('uiSession.sessionStatus')` 直接解析（旧版保留属性回退），无需改动 inject 声明，保持对旧宿主兼容。
+- debug: `window.__dshNotifyXc.probe()` 新增返回 `completedTurn`。
+- test: Playwright 双标签页实测：0.2.9 同一轮完成两个标签页各弹 1 条（共 2 条）；0.2.11 只弹 1 条（另一标签页跳过）。单标签页仍为 1 条。
+- chore: 版本 0.2.9 → 0.2.11。
+
 ## v0.2.9 (2026-11-11)
 
 - feat: 设置页左侧菜单图标从默认齿轮改为**闹钟**图标（注册 `settings.section.icon`，id 与 `settings.section` 的 `notify-xc` 对齐；随分区卸载自动清理）。
