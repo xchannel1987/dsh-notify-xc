@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.2.12 (2026-12-29)
+
+- fix（**askUserQuestion 通知不第一时间弹出，回答完才出现**）：ask_user_question 的「需要你的回答」通知确实在提问瞬间创建（localStorage 去重账本 recent:input:<sessionId> 的时间戳与提问时刻一致），但常驻模式 settings.persist 默认 true 会给该通知加 requireInteraction: true；在 Windows / 遨游 Maxthon 下这个常驻气泡不会第一时间弹出，往往要等焦点切换或回答完问题后才出现，而完成/出错通知（未设 requireInteraction）正常弹出。将 settings.persist 默认值改为 false，提问通知第一时间弹出；需要常驻仍可在「设置 → 任务通知」手动勾选（已显式保存过 persist: true 的用户保持原值）。
+- chore: 版本 0.2.11 → 0.2.12。
+
 ## v0.2.11 (2026-12-16)
 
 - fix（**一个会话结束弹出 2-3 次重复通知**）：同时打开多个 DSH 浏览器标签页 / 窗口时，每个标签页里的 notify 插件都会各自检测到同一次 running true→false 并调用 `new Notification()`，同一轮完成就会弹出 N 条一模一样的系统通知（N = 打开的 DSH 标签页数；DSH 重启后旧标签页重连会累积标签页）。发送层新增跨标签页去重：完成事件用 Host 已确认的完成轮次（`uiSession.sessionStatus.reading` 的 `completedTurn`，DSH ≥ 0.3）作事件 ID，待处理交互用 Host 的 `callId` 作事件 ID，经 localStorage 账本 + Web Locks（`navigator.locks`）协调，同一事件只让一个上下文发通知；旧版宿主 / 无 callId 退回 5 秒短时间窗（按类型 + sessionId）去重，localStorage / Web Locks 不可用时退回原行为不丢通知。

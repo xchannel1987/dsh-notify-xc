@@ -18,7 +18,9 @@
  *      / 批准 / 计划审阅时发 "需要你的输入/批准/审阅" 系统通知。
  *   3. 点击系统通知：聚焦页面 + 打开对应会话（ctx.sessions.open）。
  *   4. 通知带 DSH 官方图标（/favicon.svg）；"需要输入"通知在 settings.persist
- *      开启时常驻（requireInteraction，不自动消失直到你处理）。
+ *      开启时常驻（requireInteraction，不自动消失直到你处理）。默认关闭：
+ *      Windows / 遨游 Maxthon 下 requireInteraction:true 的常驻气泡可能不第一时间
+ *      弹出（要等焦点切换或回答完问题才出现），默认关掉以保证提问时立即提醒。
  *   5. settings.showWorkspace 开启时，通知标题前缀 [工作区名]（从会话 cwd 提取）。
  *   6. 设置页注册进官方设置的一级页面（settings.section slot → 设置 → 任务通知）：
  *      三类通知各自开关（任务完成 / 需要输入 / 运行出错）+ 包含子代理 +
@@ -99,8 +101,9 @@ window.__ModuleLoader__.load({
       // 系统通知（浏览器 Notification API）：off 不发送；background 仅页面隐藏时
       // 发送（你在别的窗口）；always 每个事件都发送。三类通知共享该模式。
       system: 'always',
-      // 需要输入通知常驻：requireInteraction，审批/提问不自动消失直到你处理。
-      persist: true,
+      // 需要输入通知常驻（requireInteraction）：默认关闭，保证 Windows / Maxthon
+      // 等环境下提问通知第一时间弹出气泡；开启后不自动消失直到你处理，但可能延迟弹出。
+      persist: false,
       // 通知显示工作区归属：正文标题前缀 [工作区名]。
       showWorkspace: true,
     };
@@ -494,6 +497,8 @@ window.__ModuleLoader__.load({
             body: truncate(body, 200),
             icon: notifyIcon(),
             // 需要输入通知常驻：requireInteraction 让气泡停在通知中心直到用户处理。
+            // 注意：在 Windows / 遨游 Maxthon 下该选项会导致气泡被延后到焦点变化时才弹，
+            // 所以默认 persist=false，第一时间弹出优先于常驻。
             requireInteraction: type === 'input' && settings.persist === true,
           });
           // 登记进清除集合：onclose 在通知被关闭/点掉后触发，自动摘除；系统过期回收依赖平台
