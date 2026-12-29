@@ -36,7 +36,7 @@ Immediately notifies you when the agent is waiting:
 | approval | Needs your approval |
 | plan-review | Please review the plan |
 
-- **Persistent mode** (configurable): needs-input toasts stay in the notification center until you act on them
+- **Persistent mode** (opt-in, off by default): needs-input toasts stay in the notification center until you act on them. On Windows / Maxthon, requireInteraction can delay the popup until focus changes, so it is off by default to ensure the toast pops immediately
 
 ### 🖱️ Click-to-Open
 - Clicking the toast focuses the page and opens the owning session
@@ -97,7 +97,7 @@ Settings → **Task Alerts** section (persisted in localStorage):
 | Error notifications | true | Notify when a run fails |
 | Include subagent notifications | false | Whether to notify for subagent sessions |
 | Hold while subagents / workflows run | true | Do not announce "done" while the session only yielded its turn to delegated work (shell daemons excluded) |
-| Persistent needs-input | true | Keep needs-input toasts until you act on them |
+| Persistent needs-input | false | Opt-in: keep needs-input toasts until you act on them; may delay the popup on Windows / Maxthon, so off by default for an immediate toast |
 | Show workspace attribution | true | Prefix toasts with [workspace] |
 | System notification mode | Always | Off / Background / Always |
 
