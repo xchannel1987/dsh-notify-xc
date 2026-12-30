@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.2.13 (2026-12-30)
+
+- fix（askUserQuestion 通知仍延迟到回答后才弹出）：v0.2.12 关闭常驻模式后仍未解决。实测追踪（window.__dshNotifyTrace）发现：提问卡片出现时 uiSession.pendingInteractions.getSnapshot() 已经有 kind: "question"，但 uiSession.sessionStatus.getSnapshot() 的 pendingInteraction 仍为 undefined（DSH 0.3 状态表滞后于提问发布源）；而 readPendingMap() 优先读 sessionStatus 并直接返回，把提问吞掉，直到回答后状态表刷新才补发通知。改为以 uiSession.pendingInteractions（registerPendingInteraction 的发布源）为权威并与 sessionStatus 合并，同时订阅两个 store，任一变化即触发判定。
+- chore: 版本 0.2.12 → 0.2.13。
+
 ## v0.2.12 (2026-12-29)
 
 - fix（**askUserQuestion 通知不第一时间弹出，回答完才出现**）：ask_user_question 的「需要你的回答」通知确实在提问瞬间创建（localStorage 去重账本 recent:input:<sessionId> 的时间戳与提问时刻一致），但常驻模式 settings.persist 默认 true 会给该通知加 requireInteraction: true；在 Windows / 遨游 Maxthon 下这个常驻气泡不会第一时间弹出，往往要等焦点切换或回答完问题后才出现，而完成/出错通知（未设 requireInteraction）正常弹出。将 settings.persist 默认值改为 false，提问通知第一时间弹出；需要常驻仍可在「设置 → 任务通知」手动勾选（已显式保存过 persist: true 的用户保持原值）。
